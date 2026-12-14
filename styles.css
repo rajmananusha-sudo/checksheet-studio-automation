@@ -1648,7 +1648,11 @@ code {
 
 .layout,
 .workspace,
+.view,
+.fill-pane,
+#fill-pane-final,
 .panel,
+.panel > div,
 .admin-grid,
 .admin-grid > *,
 .ai-score-grid > *,
@@ -1660,6 +1664,33 @@ code {
 }
 
 @media (max-width: 720px) {
+  .snag-table,
+  .snag-table thead,
+  .snag-table tbody,
+  .snag-table tr,
+  .snag-table th,
+  .snag-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .snag-table thead {
+    display: none;
+  }
+
+  .snag-table tr {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    background: #ffffff;
+  }
+
+  .snag-table td {
+    border: 0;
+    padding: 3px 0;
+    overflow-wrap: anywhere;
+  }
   input,
   select,
   textarea {
