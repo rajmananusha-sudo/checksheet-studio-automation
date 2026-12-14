@@ -12,99 +12,23 @@
     <link rel="apple-touch-icon" href="icon-180.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=20261214-automation-1" />
+    <link rel="stylesheet" href="styles.css?v=20261214-open-1" />
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script defer src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-    <script defer src="templates.js?v=20261214-automation-1"></script>
-    <script defer src="templates-extra.js?v=20261214-automation-1"></script>
-    <script defer src="templates-hoto.js?v=20261214-automation-1"></script>
-    <script defer src="automation.js?v=20261214-automation-1"></script>
-    <script defer src="app.js?v=20261214-automation-1"></script>
+    <script defer src="templates.js?v=20261214-open-1"></script>
+    <script defer src="templates-extra.js?v=20261214-open-1"></script>
+    <script defer src="templates-hoto.js?v=20261214-open-1"></script>
+    <script defer src="automation.js?v=20261214-open-1"></script>
+    <script defer src="app.js?v=20261214-open-1"></script>
   </head>
   <body>
-    <!-- Auth Gate (OTP & Admin PIN Login) -->
-    <section id="auth-gate" class="auth-gate" aria-label="Application login">
-      <div class="auth-card">
-        <div class="auth-brand">
-          <div class="brand-mark">CS</div>
-          <div>
-            <h1>Civil Checksheet Studio</h1>
-            <p>Authorized Indus / Partner Access Only (Admin-Provisioned Mobile OTP)</p>
-          </div>
-        </div>
-
-        <div class="auth-mode-tabs" role="tablist">
-          <button class="auth-mode-btn active" type="button" data-auth-mode="otp">User Mobile OTP</button>
-          <button class="auth-mode-btn" type="button" data-auth-mode="admin">Admin PIN Login</button>
-        </div>
-
-        <form id="otp-login-form" class="auth-form">
-          <label class="field-control">
-            Username or Registered Mobile Number
-            <input
-              id="auth-identifier"
-              type="text"
-              autocomplete="username"
-              placeholder="e.g. john.site or +256700000000"
-              required
-            />
-          </label>
-          <div class="auth-actions">
-            <button class="primary-button" id="send-otp-btn" type="button">
-              <i data-lucide="smartphone"></i>
-              Send OTP to Mobile
-            </button>
-          </div>
-
-          <div id="otp-step-box" class="otp-step-box hidden">
-            <p class="auth-hint" id="otp-delivery-info"></p>
-            <div id="otp-demo-banner" class="otp-demo-banner hidden"></div>
-            <label class="field-control">
-              Enter 6-Digit OTP
-              <input
-                id="auth-otp-input"
-                type="text"
-                inputmode="numeric"
-                maxlength="6"
-                placeholder="6-digit OTP"
-              />
-            </label>
-            <button class="primary-button" id="verify-otp-btn" type="submit">
-              <i data-lucide="shield-check"></i>
-              Verify OTP &amp; Sign In
-            </button>
-          </div>
-        </form>
-
-        <form id="admin-pin-form" class="auth-form hidden">
-          <label class="field-control">
-            Admin Username or Mobile
-            <input id="admin-identifier" type="text" value="admin" autocomplete="username" required />
-          </label>
-          <label class="field-control">
-            Admin PIN
-            <input id="admin-pin-input" type="password" inputmode="numeric" placeholder="Enter Admin PIN" required />
-          </label>
-          <button class="primary-button" id="admin-pin-submit" type="submit">
-            <i data-lucide="lock-open"></i>
-            Sign In as Admin
-          </button>
-          <p class="muted auth-footnote">
-            Default bootstrap PIN is <code>2026</code> (change it in Admin Panel after sign-in). Only users added by Admin can log in via Mobile OTP.
-          </p>
-        </form>
-
-        <p id="auth-error" class="auth-error hidden" role="alert"></p>
-      </div>
-    </section>
-
-    <div id="app" class="app-shell hidden">
+    <div id="app" class="app-shell">
       <header class="topbar">
         <div class="brand-lockup">
           <div class="brand-mark">CS</div>
           <div>
             <h1>Civil Checksheet Studio</h1>
-            <p>Field audit capture, AI readiness checks, UG- auto-mail PDF reports.</p>
+            <p>Open field audit capture, AI readiness checks, UG- auto-mail PDF reports.</p>
           </div>
         </div>
         <div class="topbar-actions">
@@ -112,7 +36,6 @@
             <i data-lucide="smartphone"></i>
             Install App
           </button>
-          <span class="user-pill" id="current-user-badge"></span>
           <button class="ghost-button" id="save-draft-btn" type="button">
             <i data-lucide="save"></i>
             Save draft
@@ -124,10 +47,6 @@
           <button class="secondary-button" id="export-excel-btn" type="button">
             <i data-lucide="file-spreadsheet"></i>
             Export Excel
-          </button>
-          <button class="ghost-button" id="logout-btn" type="button" title="Sign out">
-            <i data-lucide="log-out"></i>
-            Logout
           </button>
         </div>
       </header>
@@ -147,9 +66,9 @@
               <i data-lucide="folder-open"></i>
               Saved reports
             </button>
-            <button class="nav-button hidden" type="button" data-tab="admin" id="nav-admin-btn">
+            <button class="nav-button" type="button" data-tab="admin" id="nav-admin-btn">
               <i data-lucide="shield"></i>
-              Admin &amp; Users
+              Admin Settings
             </button>
           </nav>
 

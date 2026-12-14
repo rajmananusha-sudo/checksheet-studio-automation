@@ -56,61 +56,60 @@ function getBearerToken(req) {
   return header.slice(7).trim();
 }
 
-function requireAuth(req, res, next) {
+function attachOpenContext(req, _res, next) {
+  const store = loadStore();
+  const token = getBearerToken(req);
+  const adminUser = token ? verifyToken(token, store) : null;
+  if (adminUser) {
+    req.store = store;
+    req.user = adminUser;
+    return next();
+  }
+  const meta = req.body?.submission?.meta || {};
+  const engineerName = String(
+    req.body?.submittedBy || meta.audit_engineer || meta.auditer_name || "Field Engineer"
+  ).trim() || "Field Engineer";
+  req.store = store;
+  req.user = {
+    id: "open-user",
+    username: engineerName.toLowerCase().replace(/[^a-z0-9]+/g, ".").replace(/^\.+|\.+$/g, "") || "field.user",
+    fullName: engineerName,
+    mobile: "",
+    role: "user"
+  };
+  next();
+}
+
+function requireAdmin(req, res, next) {
   const store = loadStore();
   const token = getBearerToken(req);
   const user = verifyToken(token, store);
-  if (!user) {
-    return res.status(401).json({ error: "Authentication required. Please log in with OTP." });
+  if (!user || user.role !== "admin") {
+    return res.status(401).json({ error: "Enter Admin PIN to unlock Admin Settings." });
   }
   req.store = store;
   req.user = user;
   next();
 }
 
-function requireAdmin(req, res, next) {
-  if (req.user?.role !== "admin") {
-    return res.status(403).json({ error: "Admin permission required." });
-  }
-  next();
-}
-
-// --- Public Auth Endpoints ---
+// --- Public Health & Admin PIN Unlock ---
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "Civil Checksheet Studio Automation", timestamp: new Date().toISOString() });
-});
-
-app.post("/api/auth/request-otp", async (req, res) => {
-  try {
-    const store = loadStore();
-    const { identifier } = req.body || {};
-    const result = await requestOtpForUser(store, identifier);
-    res.status(result.status).json(result);
-  } catch (error) {
-    res.status(500).json({ ok: false, error: error.message || "Failed to send OTP." });
-  }
-});
-
-app.post("/api/auth/verify-otp", (req, res) => {
-  const store = loadStore();
-  const { identifier, otp } = req.body || {};
-  const result = verifyOtpForUser(store, identifier, otp);
-  res.status(result.status).json(result);
+  res.json({ ok: true, service: "Civil Checksheet Studio Automation", openAccess: true, timestamp: new Date().toISOString() });
 });
 
 app.post("/api/auth/admin-pin-login", (req, res) => {
   const store = loadStore();
   const { identifier, pin } = req.body || {};
-  const result = loginAdminWithPin(store, identifier, pin);
+  const result = loginAdminWithPin(store, identifier || "admin", pin);
   res.status(result.status).json(result);
 });
 
-app.get("/api/auth/me", requireAuth, (req, res) => {
+app.get("/api/auth/me", requireAdmin, (req, res) => {
   res.json({ ok: true, user: sanitizeUser(req.user) });
 });
 
-// --- Admin User & Settings Endpoints ---
-app.get("/api/admin/users", requireAuth, requireAdmin, (req, res) => {
+// --- Admin Settings & Audit Endpoints ---
+app.get("/api/admin/users", requireAdmin, (req, res) => {
   res.json({
     ok: true,
     users: req.store.users.map(sanitizeUser),
@@ -118,7 +117,7 @@ app.get("/api/admin/users", requireAuth, requireAdmin, (req, res) => {
   });
 });
 
-app.post("/api/admin/users", requireAuth, requireAdmin, (req, res) => {
+app.post("/api/admin/users", requireAdmin, (req, res) => {
   const store = req.store;
   const { username, fullName, mobile, role } = req.body || {};
   const cleanUsername = String(username || "").trim();
@@ -164,7 +163,7 @@ app.post("/api/admin/users", requireAuth, requireAdmin, (req, res) => {
   res.status(201).json({ ok: true, user: sanitizeUser(newUser) });
 });
 
-app.patch("/api/admin/users/:id", requireAuth, requireAdmin, (req, res) => {
+app.patch("/api/admin/users/:id", requireAdmin, (req, res) => {
   const store = req.store;
   const target = store.users.find((u) => u.id === req.params.id);
   if (!target) return res.status(404).json({ error: "User not found." });
@@ -197,7 +196,7 @@ app.patch("/api/admin/users/:id", requireAuth, requireAdmin, (req, res) => {
   res.json({ ok: true, user: sanitizeUser(target) });
 });
 
-app.delete("/api/admin/users/:id", requireAuth, requireAdmin, (req, res) => {
+app.delete("/api/admin/users/:id", requireAdmin, (req, res) => {
   const store = req.store;
   if (req.params.id === req.user.id) {
     return res.status(400).json({ error: "You cannot delete your own Admin account." });
@@ -214,7 +213,7 @@ app.delete("/api/admin/users/:id", requireAuth, requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/admin/settings", requireAuth, requireAdmin, (req, res) => {
+app.get("/api/admin/settings", requireAdmin, (req, res) => {
   const s = req.store.settings;
   res.json({
     ok: true,
@@ -243,7 +242,7 @@ app.get("/api/admin/settings", requireAuth, requireAdmin, (req, res) => {
   });
 });
 
-app.put("/api/admin/settings", requireAuth, requireAdmin, async (req, res) => {
+app.put("/api/admin/settings", requireAdmin, async (req, res) => {
   const store = req.store;
   const body = req.body || {};
   const s = store.settings;
@@ -289,11 +288,11 @@ app.put("/api/admin/settings", requireAuth, requireAdmin, async (req, res) => {
   res.json({ ok: true, flushResult });
 });
 
-app.get("/api/admin/outbox", requireAuth, requireAdmin, (_req, res) => {
+app.get("/api/admin/outbox", requireAdmin, (_req, res) => {
   res.json({ ok: true, items: listOutboxItems() });
 });
 
-app.post("/api/admin/outbox/flush", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/outbox/flush", requireAdmin, async (req, res) => {
   const result = await flushOutboxQueue(req.store.settings);
   if (result.sentCount > 0) {
     appendAuditLog(req.store, {
@@ -306,13 +305,13 @@ app.post("/api/admin/outbox/flush", requireAuth, requireAdmin, async (req, res) 
   res.status(result.configured ? 200 : 400).json(result);
 });
 
-app.get("/api/admin/apps-script-code", requireAuth, requireAdmin, (_req, res) => {
+app.get("/api/admin/apps-script-code", requireAdmin, (_req, res) => {
   const gsPath = path.join(__dirname, "extras", "google-apps-script-mail.gs");
   const code = fs.existsSync(gsPath) ? fs.readFileSync(gsPath, "utf8") : "";
   res.json({ ok: true, code });
 });
 
-app.post("/api/admin/test-email", requireAuth, requireAdmin, async (req, res) => {
+app.post("/api/admin/test-email", requireAdmin, async (req, res) => {
   try {
     const s = req.store.settings;
     const recipients = Array.isArray(s.mailRecipients) && s.mailRecipients.length
@@ -356,8 +355,8 @@ app.post("/api/admin/test-email", requireAuth, requireAdmin, async (req, res) =>
   }
 });
 
-// --- AI Features ---
-app.post("/api/ai/readiness", requireAuth, async (req, res) => {
+// --- AI Features (Open Access) ---
+app.post("/api/ai/readiness", attachOpenContext, async (req, res) => {
   try {
     const { submission, useGemini } = req.body || {};
     if (!submission) return res.status(400).json({ error: "Submission data is required." });
@@ -371,7 +370,7 @@ app.post("/api/ai/readiness", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/ai/inspect-photo", requireAuth, async (req, res) => {
+app.post("/api/ai/inspect-photo", attachOpenContext, async (req, res) => {
   try {
     const { imageDataUrl, checkpointTitle, criteria } = req.body || {};
     const result = await inspectPhotoWithGemini({
@@ -386,7 +385,7 @@ app.post("/api/ai/inspect-photo", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/ai/polish-remark", requireAuth, async (req, res) => {
+app.post("/api/ai/polish-remark", attachOpenContext, async (req, res) => {
   try {
     const { text, checkpointTitle, criteria } = req.body || {};
     const result = await polishRemarkText({
@@ -401,8 +400,8 @@ app.post("/api/ai/polish-remark", requireAuth, async (req, res) => {
   }
 });
 
-// --- Final Checksheet Submission + PDF + Auto-Mail ---
-app.post("/api/submissions/final-submit", requireAuth, async (req, res) => {
+// --- Final Checksheet Submission + PDF + Auto-Mail (Open Access, UG- enforced) ---
+app.post("/api/submissions/final-submit", attachOpenContext, async (req, res) => {
   try {
     const store = req.store;
     const { submission, photoMap = {}, finalRemarks = "" } = req.body || {};
@@ -510,11 +509,11 @@ app.post("/api/submissions/final-submit", requireAuth, async (req, res) => {
   }
 });
 
-app.get("/api/submissions/history", requireAuth, (req, res) => {
+app.get("/api/submissions/history", attachOpenContext, (req, res) => {
   res.json({ ok: true, submissions: req.store.submissions });
 });
 
-app.get("/api/submissions/pdf/:fileName", requireAuth, (req, res) => {
+app.get("/api/submissions/pdf/:fileName", attachOpenContext, (req, res) => {
   ensureStorageDirs();
   const safeName = path.basename(req.params.fileName || "");
   const fullPath = path.join(PDFS_DIR, safeName);
@@ -526,8 +525,8 @@ app.get("/api/submissions/pdf/:fileName", requireAuth, (req, res) => {
   fs.createReadStream(fullPath).pipe(res);
 });
 
-// --- Central Server Checksheet Storage (All Users) ---
-app.put("/api/checksheets/:id", requireAuth, (req, res) => {
+// --- Central Server Checksheet Storage (Open Access, All Users) ---
+app.put("/api/checksheets/:id", attachOpenContext, (req, res) => {
   try {
     const { submission, photoMap = {} } = req.body || {};
     if (!submission || !submission.id) {
@@ -549,14 +548,14 @@ app.put("/api/checksheets/:id", requireAuth, (req, res) => {
   }
 });
 
-app.get("/api/checksheets", requireAuth, (req, res) => {
-  const checksheets = listChecksheetsFromServer(req.user);
+app.get("/api/checksheets", attachOpenContext, (_req, res) => {
+  const checksheets = listChecksheetsFromServer({ role: "admin" });
   res.json({ ok: true, checksheets });
 });
 
-app.get("/api/checksheets/:id", requireAuth, (req, res) => {
+app.get("/api/checksheets/:id", attachOpenContext, (req, res) => {
   try {
-    const data = getChecksheetFromServer(req.params.id, req.user);
+    const data = getChecksheetFromServer(req.params.id, { role: "admin" });
     if (!data) return res.status(404).json({ error: "Checksheet not found on server." });
     res.json({ ok: true, ...data });
   } catch (error) {
@@ -564,9 +563,9 @@ app.get("/api/checksheets/:id", requireAuth, (req, res) => {
   }
 });
 
-app.post("/api/checksheets/:id/pdf", requireAuth, async (req, res) => {
+app.post("/api/checksheets/:id/pdf", attachOpenContext, async (req, res) => {
   try {
-    const data = getChecksheetFromServer(req.params.id, req.user);
+    const data = getChecksheetFromServer(req.params.id, { role: "admin" });
     if (!data) return res.status(404).json({ error: "Checksheet not found on server." });
     const aiAudit = buildLocalAiAudit(data.submission);
     const pdfFileName = `${safeFilenameBase(data.submission)}.pdf`;
@@ -581,7 +580,7 @@ app.post("/api/checksheets/:id/pdf", requireAuth, async (req, res) => {
   }
 });
 
-app.get("/api/admin/storage-stats", requireAuth, requireAdmin, (_req, res) => {
+app.get("/api/admin/storage-stats", requireAdmin, (_req, res) => {
   res.json({ ok: true, stats: getStorageStats(PORT) });
 });
 

@@ -3557,8 +3557,8 @@
           <form id="final-submission-form" class="final-submit-box">
             <div class="field-grid">
               <div class="field-control">
-                <label>Submitted By (Authenticated User)</label>
-                <input type="text" value="${escapeAttr(`${user.fullName || "-"} (${user.mobile || user.username || "-"})`)}" readonly />
+                <label>Submitted By (Engineer / User Name) *</label>
+                <input id="final-submitted-by-input" type="text" value="${escapeAttr(submission.meta?.audit_engineer || submission.meta?.auditer_name || localStorage.getItem("civil-checksheet-last-engineer") || "")}" placeholder="Enter your name" required />
               </div>
               <div class="field-control">
                 <label>Final Submission Remarks / Handover Notes</label>
@@ -3592,10 +3592,10 @@
                   Download Submitted PDF (${escapeHtml(priorReceipt.pdfFileName || "Report.pdf")})
                 </button>
               ` : ""}
-              ${priorReceipt.mailStatus === "queued_outbox" && user.role === "admin" ? `
+              ${priorReceipt.mailStatus === "queued_outbox" ? `
                 <button class="primary-button" type="button" id="open-admin-mail-setup-btn">
                   <i data-lucide="mail"></i>
-                  Configure Gmail App Password / Send Queued Email
+                  Configure Mail / Send Queued Email
                 </button>
               ` : ""}
             </div>
@@ -3646,6 +3646,8 @@
       event.preventDefault();
       if (!validateSubmissionForExport(submission)) return;
       const submitBtn = els.fillPaneFinal.querySelector("#final-submit-btn");
+      const submittedBy = (els.fillPaneFinal.querySelector("#final-submitted-by-input")?.value || "").trim() || "Field Engineer";
+      localStorage.setItem("civil-checksheet-last-engineer", submittedBy);
       const finalRemarks = els.fillPaneFinal.querySelector("#final-remarks-input")?.value || "";
       submitBtn.disabled = true;
       submitBtn.textContent = "Generating PDF & Submitting...";
@@ -3654,7 +3656,7 @@
         const photoMap = await collectSubmissionPhotoMap(submission);
         const result = await window.ChecksheetAutomation.apiFetch("/api/submissions/final-submit", {
           method: "POST",
-          body: JSON.stringify({ submission, photoMap, finalRemarks })
+          body: JSON.stringify({ submission, photoMap, finalRemarks, submittedBy })
         });
         submission.finalSubmission = {
           ...result.finalSubmission,
@@ -3707,7 +3709,7 @@
         <article class="report-item">
           <div>
             <h3>${escapeHtml(item.indusId || "No Indus ID")} — ${escapeHtml(item.siteName || "Unnamed Site")} (${escapeHtml(item.templateName)})</h3>
-            <p class="muted">Filled by <strong>${escapeHtml(item.ownerFullName || item.ownerUsername || "User")}</strong> (${escapeHtml(item.ownerMobile || "-")}) · Updated ${escapeHtml(formatDateTime(item.updatedAt))}</p>
+            <p class="muted">Filled by <strong>${escapeHtml(item.ownerFullName || item.ownerUsername || "Field Engineer")}</strong> · Updated ${escapeHtml(formatDateTime(item.updatedAt))}</p>
             <div class="tag-row">
               <span class="tag">${item.status === "submitted" ? "Submitted" : "Draft"}</span>
               ${item.readinessScore != null ? `<span class="tag">Readiness ${escapeHtml(item.readinessScore)}%</span>` : ""}
