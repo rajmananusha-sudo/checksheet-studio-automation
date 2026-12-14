@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.text.InputType
 import android.util.Base64
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -40,6 +41,10 @@ import java.io.FileOutputStream
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val DEFAULT_SERVER_URL = "https://tags-solving-arlington-preservation.trycloudflare.com"
+    }
+
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
     private lateinit var serverLabel: TextView
@@ -48,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private var cameraImageUri: Uri? = null
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+    private var activeServerUrl: String = DEFAULT_SERVER_URL
 
     private val prefs by lazy { getSharedPreferences("checksheet_prefs", MODE_PRIVATE) }
 
@@ -97,7 +103,7 @@ class MainActivity : AppCompatActivity() {
         progressBar = findViewById(R.id.progressBar)
         serverLabel = findViewById(R.id.serverLabel)
 
-        findViewById<Button>(R.id.btnReload).setOnClickListener { webView.reload() }
+        findViewById<Button>(R.id.btnReload).setOnClickListener { loadServerUrl(activeServerUrl) }
         findViewById<Button>(R.id.btnChangeServer).setOnClickListener { promptServerUrl(forceCancelable = true) }
 
         configureWebView()
@@ -114,11 +120,11 @@ class MainActivity : AppCompatActivity() {
         })
 
         val savedUrl = prefs.getString("server_url", "")?.trim().orEmpty()
+        activeServerUrl = savedUrl.ifEmpty { DEFAULT_SERVER_URL }
         if (savedUrl.isEmpty()) {
-            promptServerUrl(forceCancelable = false)
-        } else {
-            loadServerUrl(savedUrl)
+            prefs.edit().putString("server_url", activeServerUrl).apply()
         }
+        loadServerUrl(activeServerUrl)
     }
 
     private fun requestStartupPermissions() {
@@ -146,16 +152,23 @@ class MainActivity : AppCompatActivity() {
         settings.setGeolocationEnabled(true)
         settings.allowFileAccess = true
         settings.allowContentAccess = true
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
+
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                injectBlobDownloadInterceptor()
+                if (url != null && !url.startsWith("data:")) {
+                    injectBlobDownloadInterceptor()
+                }
             }
 
             override fun onReceivedError(
@@ -165,11 +178,8 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.onReceivedError(view, request, error)
                 if (request?.isForMainFrame == true) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Cannot reach server. Tap 'Server URL' to update address.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    val desc = error?.description?.toString() ?: "Connection failed"
+                    showConnectionErrorPage(desc)
                 }
             }
         }
@@ -215,7 +225,15 @@ class MainActivity : AppCompatActivity() {
                 fileUploadCallback?.onReceiveValue(null)
                 fileUploadCallback = filePathCallback
 
-                val cameraIntent = createCameraIntent()
+                val hasCamera = ContextCompat.checkSelfPermission(
+                    this@MainActivity,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                val cameraIntent = if (hasCamera) createCameraIntent() else null
+                if (!hasCamera) {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                }
+
                 val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "image/*"
@@ -231,7 +249,12 @@ class MainActivity : AppCompatActivity() {
                         putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
                     }
                 }
-                fileChooserLauncher.launch(chooser)
+                try {
+                    fileChooserLauncher.launch(chooser)
+                } catch (_: Exception) {
+                    fileUploadCallback?.onReceiveValue(null)
+                    fileUploadCallback = null
+                }
                 return true
             }
         }
@@ -264,6 +287,34 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun showConnectionErrorPage(reason: String) {
+        val safeUrl = activeServerUrl.replace("<", "&lt;")
+        val safeReason = reason.replace("<", "&lt;")
+        val html = """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"/>
+            <style>
+              body{font-family:sans-serif;background:#f6f7f9;color:#17202a;padding:24px;margin:0;}
+              .card{background:#fff;border:1px solid #dbe1e8;border-radius:12px;padding:20px;max-width:460px;margin:24px auto;}
+              h2{margin:0 0 8px;font-size:18px;color:#17324d;}
+              p{color:#475569;font-size:14px;line-height:1.5;}
+              code{background:#f1f5f9;padding:2px 6px;border-radius:4px;word-break:break-all;}
+              .btn{display:block;width:100%;padding:12px;margin-top:10px;border:0;border-radius:8px;font-size:15px;font-weight:700;cursor:pointer;}
+              .primary{background:#0f766e;color:#fff;}
+              .secondary{background:#e2e8f0;color:#17202a;}
+            </style></head><body>
+              <div class="card">
+                <h2>Unable to Reach Server</h2>
+                <p>Current Server URL:<br/><code>$safeUrl</code></p>
+                <p>Details: <code>$safeReason</code></p>
+                <p>Make sure the server is running or tap <strong>Change Server URL</strong> to enter the active HTTPS/Wi-Fi address.</p>
+                <button class="btn primary" onclick="AndroidBridge.retryConnection()">Retry Connection</button>
+                <button class="btn secondary" onclick="AndroidBridge.openServerPrompt()">Change Server URL</button>
+              </div>
+            </body></html>
+        """.trimIndent()
+        webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
     }
 
     private fun injectBlobDownloadInterceptor() {
@@ -316,7 +367,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 conn.connect()
                 val bytes = conn.inputStream.readBytes()
-                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                 val safeMime = mimeType.ifEmpty { "application/pdf" }
                 runOnUiThread {
                     saveBytesToDownloads(bytes, filename, safeMime)
@@ -348,11 +398,13 @@ class MainActivity : AppCompatActivity() {
                 if (uri != null) {
                     contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                     Toast.makeText(this, "Saved to Downloads: $cleanName", Toast.LENGTH_LONG).show()
-                    val openIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, mimeType)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    startActivity(Intent.createChooser(openIntent, "Open Report"))
+                    try {
+                        val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(openIntent, "Open Report"))
+                    } catch (_: Exception) {}
                 }
             } else {
                 @Suppress("DEPRECATION")
@@ -368,13 +420,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun promptServerUrl(forceCancelable: Boolean) {
-        val current = prefs.getString("server_url", "http://10.87.108.24:4180") ?: "http://10.87.108.24:4180"
+        val current = prefs.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 8)
         }
         val helper = TextView(this).apply {
-            text = "Enter your Checksheet Studio Server URL (e.g. https://xxxx.trycloudflare.com for 4G/5G anywhere, or http://10.87.108.24:4180 on office Wi-Fi):"
+            text = "Enter your Checksheet Studio Server URL (https://... works anywhere on 4G/5G/Wi-Fi):"
             textSize = 13f
             setPadding(0, 0, 0, 16)
         }
@@ -396,6 +448,7 @@ class MainActivity : AppCompatActivity() {
                     raw = "https://$raw"
                 }
                 if (raw.isNotEmpty()) {
+                    activeServerUrl = raw
                     prefs.edit().putString("server_url", raw).apply()
                     loadServerUrl(raw)
                 }
@@ -407,6 +460,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadServerUrl(url: String) {
+        activeServerUrl = url
         serverLabel.text = url.removePrefix("https://").removePrefix("http://")
         webView.loadUrl(url)
     }
@@ -425,6 +479,16 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, "Save failed: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+
+        @JavascriptInterface
+        fun openServerPrompt() {
+            runOnUiThread { promptServerUrl(forceCancelable = true) }
+        }
+
+        @JavascriptInterface
+        fun retryConnection() {
+            runOnUiThread { loadServerUrl(activeServerUrl) }
         }
     }
 }

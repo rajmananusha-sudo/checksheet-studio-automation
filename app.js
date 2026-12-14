@@ -1357,6 +1357,36 @@
   }
 
   async function printSubmissionPdf(submission) {
+    const isMobileOrWebView = Boolean(window.AndroidBridge) || /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+    if (isMobileOrWebView) {
+      try {
+        toast("Generating PDF report...");
+        const photoMap = await collectSubmissionPhotoMap(submission);
+        await fetch(`/api/checksheets/${encodeURIComponent(submission.id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ submission, photoMap })
+        });
+        const response = await fetch(`/api/checksheets/${encodeURIComponent(submission.id)}/pdf`, {
+          method: "POST"
+        });
+        if (response.ok) {
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `${getReportFilenameBase(submission)}.pdf`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          toast("PDF report downloaded.");
+          return;
+        }
+      } catch {
+        // fallback to print dialog below
+      }
+    }
     const originalTitle = document.title;
     await renderPrintReport(submission);
     document.title = getReportFilenameBase(submission);
@@ -2374,16 +2404,28 @@
         reject(new Error("GPS location is required for photo capture, but this browser does not support location."));
         return;
       }
+      const onSuccess = (position) => {
+        resolve({
+          latitude: Number(position.coords.latitude.toFixed(6)),
+          longitude: Number(position.coords.longitude.toFixed(6)),
+          accuracy: Math.round(position.coords.accuracy || 0)
+        });
+      };
       navigator.geolocation.getCurrentPosition(
-        (position) => {
-          resolve({
-            latitude: Number(position.coords.latitude.toFixed(6)),
-            longitude: Number(position.coords.longitude.toFixed(6)),
-            accuracy: Math.round(position.coords.accuracy || 0)
-          });
+        onSuccess,
+        (err) => {
+          if (err && err.code === 1) {
+            reject(new Error("Please allow location permission. GPS coordinates are required before attaching photos."));
+            return;
+          }
+          // Indoor / weak-GPS fallback using coarse network location
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            () => reject(new Error("Could not acquire GPS location. Turn on device Location / GPS and try again.")),
+            { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 }
+          );
         },
-        () => reject(new Error("Please allow location permission. GPS coordinates are required before attaching photos.")),
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+        { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 }
       );
     });
   }
