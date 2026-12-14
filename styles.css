@@ -1632,11 +1632,31 @@ button svg,
 /* --- Mobile, Android & iOS PWA Ergonomics --- */
 html {
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+  overflow-x: clip;
+}
+
+code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.layout,
+.workspace,
+.panel,
+.admin-grid,
+.admin-grid > *,
+.ai-score-grid > *,
+.field-control,
+.ug-banner,
+.submission-receipt {
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 720px) {
@@ -1644,6 +1664,7 @@ body {
   select,
   textarea {
     font-size: 16px !important; /* Prevents iOS Safari auto-zoom on focus */
+    max-width: 100%;
   }
 
   button,
@@ -1660,15 +1681,23 @@ body {
   .fill-subtabs {
     width: 100%;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
   }
 
   .fill-subtab {
-    justify-content: center;
-    text-align: center;
-    padding: 10px 8px;
+    width: 100%;
+    justify-content: space-between;
+    text-align: left;
+    padding: 10px 12px;
     font-size: 13px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .admin-form-grid,
+  .ai-score-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .auth-card {
