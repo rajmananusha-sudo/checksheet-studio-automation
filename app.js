@@ -465,6 +465,8 @@
 
   let state = loadState();
   let activeTab = "fill";
+  let activeFillSubtab = "entry";
+  let latestAiAuditCache = new Map();
   let editingTemplateId = null;
   let photoDbPromise = null;
   const photoSrcCache = new Map();
@@ -480,9 +482,17 @@
       const firstTemplate = state.templates[0]?.id || defaultTemplate.id;
       createSubmission(firstTemplate);
     }
-    render();
-    requestPersistentStorage();
-    migrateLegacyPhotoBodies();
+    const startApp = () => {
+      activeTab = "fill";
+      render();
+      requestPersistentStorage();
+      migrateLegacyPhotoBodies();
+    };
+    if (window.ChecksheetAutomation) {
+      window.ChecksheetAutomation.initAuth(startApp);
+    } else {
+      startApp();
+    }
   });
 
   function cacheElements() {
@@ -515,6 +525,14 @@
     els.saveTemplateJson = document.getElementById("save-template-json");
     els.reportSearch = document.getElementById("report-search");
     els.reportsList = document.getElementById("reports-list");
+    els.serverSubmissionsList = document.getElementById("server-submissions-list");
+    els.fillSubtabs = Array.from(document.querySelectorAll("[data-fill-subtab]"));
+    els.fillPaneEntry = document.getElementById("fill-pane-entry");
+    els.fillPaneFinal = document.getElementById("fill-pane-final");
+    els.finalSubtabBadge = document.getElementById("final-subtab-badge");
+    els.finalStepCtaBox = document.getElementById("final-step-cta-box");
+    els.goFinalSubmitBtn = document.getElementById("go-final-submit-btn");
+    els.adminPanelContent = document.getElementById("admin-panel-content");
     els.printRoot = document.getElementById("print-root");
   }
 
@@ -526,9 +544,24 @@
       });
     });
 
+    els.fillSubtabs.forEach((button) => {
+      button.addEventListener("click", () => {
+        activeFillSubtab = button.dataset.fillSubtab;
+        renderFill();
+      });
+    });
+
+    els.goFinalSubmitBtn?.addEventListener("click", () => {
+      persistActiveSubmission(false);
+      activeFillSubtab = "final";
+      renderFill();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
     els.templateSelect.addEventListener("change", () => {
       if (!els.templateSelect.value) return;
       createSubmission(els.templateSelect.value);
+      activeFillSubtab = "entry";
       renderFill();
       renderSidebar();
     });
@@ -536,6 +569,7 @@
     els.newAuditBtn.addEventListener("click", () => {
       if (!els.templateSelect.value) return;
       createSubmission(els.templateSelect.value);
+      activeFillSubtab = "entry";
       renderFill();
       renderSidebar();
     });
@@ -557,8 +591,7 @@
     });
 
     els.saveDraftBtn.addEventListener("click", () => {
-      persistActiveSubmission();
-      toast("Draft saved in this browser.");
+      persistActiveSubmission(true);
     });
 
     els.exportPdfBtn.addEventListener("click", async () => {
@@ -739,6 +772,9 @@
     if (activeTab === "fill") renderFill();
     if (activeTab === "templates") renderTemplates();
     if (activeTab === "reports") renderReports();
+    if (activeTab === "admin" && window.ChecksheetAutomation) {
+      window.ChecksheetAutomation.renderAdminPanel(els.adminPanelContent, escapeHtml, escapeAttr, toast);
+    }
     renderSidebar();
     refreshIcons();
   }
@@ -953,6 +989,13 @@
 
     bindChecklistEvents(submission);
     hydratePhotoImages(els.checklistSections);
+    updateFinalSubtabBadge(submission);
+    els.fillSubtabs.forEach((btn) => btn.classList.toggle("active", btn.dataset.fillSubtab === activeFillSubtab));
+    els.fillPaneEntry?.classList.toggle("hidden", activeFillSubtab !== "entry");
+    els.fillPaneFinal?.classList.toggle("hidden", activeFillSubtab !== "final");
+    if (activeFillSubtab === "final") {
+      renderFinalSubmissionTab(submission);
+    }
     refreshIcons();
   }
 
@@ -1080,6 +1123,7 @@
     }
     updateSubmissionTitle(submission);
     persistActiveSubmission(false);
+    updateFinalSubtabBadge(submission);
     renderSidebar();
   }
 
@@ -1495,6 +1539,14 @@
             <textarea data-response-field="remarks" placeholder="${escapeAttr(fieldLabel)}">${escapeHtml(
               response.remarks || ""
             )}</textarea>
+            <div class="remark-ai-bar">
+              <button class="mini-ai-btn" type="button" data-voice-remark title="Dictate remark with microphone">
+                <i data-lucide="mic"></i> Voice Note
+              </button>
+              <button class="mini-ai-btn" type="button" data-polish-remark title="Polish field note into QA engineering remark">
+                <i data-lucide="sparkles"></i> AI Polish
+              </button>
+            </div>
             ${item.photoRequired ? renderPhotoUploader("item", item.id, response.photos || [], item.photoLimit || PHOTO_LIMIT) : ""}
           </div>
         `}
@@ -1615,6 +1667,7 @@
                     <img data-photo-ref="${escapeAttr(getPhotoStorageKey(photo))}" src="${escapeAttr(getPhotoRenderSrc(photo))}" alt="Captured evidence photo" />
                   </div>
                   <div class="photo-toolbar">
+                    <button type="button" class="photo-ai-inspect-btn" data-ai-inspect-photo="${index}" title="AI Inspect Photo">AI Inspect</button>
                     <button type="button" data-remove-photo="${index}" title="Remove photo" aria-label="Remove photo">&times;</button>
                   </div>
                 </div>
@@ -1680,6 +1733,109 @@
         const evidence = getPhotoEvidence(submission, input.dataset.photoDescription);
         evidence.description = input.value;
         persistActiveSubmission(false);
+      });
+    });
+
+    els.checklistSections.querySelectorAll("[data-voice-remark]").forEach((button) => {
+      button.addEventListener("click", () => {
+        if (!window.ChecksheetAutomation) return;
+        const checkpoint = button.closest("[data-item-id]");
+        const textarea = checkpoint?.querySelector('[data-response-field="remarks"]');
+        if (!textarea) return;
+        button.disabled = true;
+        window.ChecksheetAutomation.startVoiceDictation(
+          (transcript) => {
+            textarea.value = textarea.value ? `${textarea.value.trim()} ${transcript}` : transcript;
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+            toast("Voice note captured.");
+            button.disabled = false;
+          },
+          (err) => {
+            toast(err);
+            button.disabled = false;
+          }
+        );
+      });
+    });
+
+    els.checklistSections.querySelectorAll("[data-polish-remark]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (!window.ChecksheetAutomation) return;
+        const checkpoint = button.closest("[data-item-id]");
+        const itemId = checkpoint?.dataset.itemId;
+        const textarea = checkpoint?.querySelector('[data-response-field="remarks"]');
+        const item = submission.templateSnapshot.sections.flatMap((s) => s.items).find((c) => c.id === itemId);
+        if (!textarea || !textarea.value.trim()) {
+          toast("Enter a short field note first before polishing.");
+          return;
+        }
+        button.disabled = true;
+        try {
+          const res = await window.ChecksheetAutomation.apiFetch("/api/ai/polish-remark", {
+            method: "POST",
+            body: JSON.stringify({
+              text: textarea.value,
+              checkpointTitle: item?.item || "",
+              criteria: item?.criteria || ""
+            })
+          });
+          textarea.value = res.remark;
+          textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          toast("Remark polished by AI.");
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          button.disabled = false;
+        }
+      });
+    });
+
+    els.checklistSections.querySelectorAll("[data-ai-inspect-photo]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (!window.ChecksheetAutomation) return;
+        const uploader = button.closest("[data-photo-scope]");
+        const photoIndex = Number(button.dataset.aiInspectPhoto);
+        const photos = getPhotos(submission, uploader.dataset.photoScope, uploader.dataset.photoKey);
+        const photo = photos[photoIndex];
+        if (!photo) return;
+        const checkpoint = button.closest("[data-item-id]");
+        const reqBlock = button.closest("[data-photo-id]");
+        let title = "Site Evidence Photo";
+        let criteria = "";
+        if (checkpoint) {
+          const item = submission.templateSnapshot.sections.flatMap((s) => s.items).find((c) => c.id === checkpoint.dataset.itemId);
+          title = item?.item || title;
+          criteria = item?.criteria || "";
+        } else if (reqBlock) {
+          const req = (submission.templateSnapshot.photoRequirements || []).find((r) => r.id === reqBlock.dataset.photoId);
+          title = req?.title || title;
+          criteria = req?.requirement || "";
+        }
+        button.disabled = true;
+        const prevText = button.textContent;
+        button.textContent = "Inspecting...";
+        try {
+          const imageDataUrl = await resolvePhotoSrc(photo);
+          const result = await window.ChecksheetAutomation.apiFetch("/api/ai/inspect-photo", {
+            method: "POST",
+            body: JSON.stringify({ imageDataUrl, checkpointTitle: title, criteria })
+          });
+          const summaryMsg = `AI Inspection (${result.model || "Gemini"}):\nVerdict: ${result.verdict} (${result.confidence} confidence)\nObservations: ${result.observations}\nSuggested Remark: ${result.suggestedRemark}`;
+          if (checkpoint && confirm(`${summaryMsg}\n\nApply suggested remark to this checkpoint?`)) {
+            const textarea = checkpoint.querySelector('[data-response-field="remarks"]');
+            if (textarea) {
+              textarea.value = result.suggestedRemark || result.observations;
+              textarea.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          } else if (!checkpoint) {
+            alert(summaryMsg);
+          }
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          button.disabled = false;
+          button.textContent = prevText;
+        }
       });
     });
 
@@ -1823,6 +1979,7 @@
                       ? `<span class="tag">${stats.yes} Yes</span><span class="tag">${stats.no} No</span><span class="tag">${stats.pending} Pending</span>`
                     : `<span class="tag">${stats.ok}/${stats.total} OK</span><span class="tag">${stats.notOk} Not OK</span><span class="tag">${stats.pending} Pending</span>`}
                 <span class="tag">${stats.photos} Photos</span>
+                ${submission.finalSubmission ? `<span class="tag" style="background:#dcfce7;color:#166534;">Submitted (${escapeHtml(submission.finalSubmission.receiptId)})</span>` : ""}
               </div>
             </div>
             <div class="row-actions">
@@ -1847,6 +2004,7 @@
     els.reportsList.querySelectorAll("[data-report-action]").forEach((button) => {
       button.addEventListener("click", () => handleReportAction(button.dataset.reportAction, button.dataset.reportId));
     });
+    renderServerSubmissionArchive();
     refreshIcons();
   }
 
@@ -2230,13 +2388,58 @@
     });
   }
 
+  let serverSyncTimer = null;
+  const syncedPhotoKeys = new Set();
+
+  function scheduleServerSync(immediate = false) {
+    if (!window.ChecksheetAutomation || !window.ChecksheetAutomation.getCurrentUser()) return;
+    clearTimeout(serverSyncTimer);
+    if (immediate) {
+      syncActiveSubmissionToServer();
+    } else {
+      serverSyncTimer = setTimeout(syncActiveSubmissionToServer, 2000);
+    }
+  }
+
+  async function syncActiveSubmissionToServer(showFeedback = false) {
+    const submission = getActiveSubmission();
+    if (!submission || !window.ChecksheetAutomation?.getCurrentUser()) return;
+    try {
+      const photoMap = await collectUnsyncedPhotoMap(submission);
+      await window.ChecksheetAutomation.apiFetch(`/api/checksheets/${encodeURIComponent(submission.id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ submission, photoMap })
+      });
+      Object.keys(photoMap).forEach((k) => syncedPhotoKeys.add(k));
+      if (showFeedback) toast("Saved & synced to central server storage.");
+    } catch {
+      if (showFeedback) toast("Saved locally in browser (server sync offline).");
+    }
+  }
+
+  async function collectUnsyncedPhotoMap(submission) {
+    const map = {};
+    for (const bucket of getPhotoBuckets(submission)) {
+      for (const photo of bucket) {
+        const key = getPhotoStorageKey(photo);
+        if (!key || syncedPhotoKeys.has(key) || map[key]) continue;
+        const src = await resolvePhotoSrc(photo);
+        if (src && src.startsWith("data:image/")) {
+          map[key] = src;
+        }
+      }
+    }
+    return map;
+  }
+
   function persistActiveSubmission(showToast = false) {
     const submission = getActiveSubmission();
     if (!submission) return;
     submission.updatedAt = new Date().toISOString();
     updateSubmissionTitle(submission);
     saveState();
-    if (showToast) toast("Draft saved in this browser.");
+    scheduleServerSync(showToast);
+    if (showToast) toast("Saving to browser & central server...");
   }
 
   function updateSubmissionTitle(submission) {
@@ -3182,6 +3385,404 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#039;");
+  }
+
+  function updateFinalSubtabBadge(submission) {
+    if (!submission) return;
+    const indusId = getSubmissionIndusId(submission);
+    const isUg = String(indusId || "").trim().toUpperCase().startsWith("UG-");
+    if (els.finalSubtabBadge) {
+      if (submission.finalSubmission) {
+        els.finalSubtabBadge.textContent = "Submitted";
+      } else if (isUg) {
+        els.finalSubtabBadge.textContent = "UG- Mail Ready";
+      } else {
+        els.finalSubtabBadge.textContent = "UG- Only";
+      }
+    }
+    if (els.finalStepCtaBox) {
+      els.finalStepCtaBox.classList.toggle("hidden", !isUg);
+    }
+  }
+
+  async function collectSubmissionPhotoMap(submission) {
+    const map = {};
+    const buckets = getPhotoBuckets(submission);
+    for (const bucket of buckets) {
+      for (const photo of bucket) {
+        const key = getPhotoStorageKey(photo);
+        if (!key || map[key]) continue;
+        const src = await resolvePhotoSrc(photo);
+        if (src && src.startsWith("data:image/")) {
+          map[key] = src;
+        }
+      }
+    }
+    return map;
+  }
+
+  async function renderFinalSubmissionTab(submission, useGemini = false) {
+    if (!els.fillPaneFinal) return;
+    ensureSubmissionShape(submission);
+    const user = window.ChecksheetAutomation?.getCurrentUser() || {};
+    const indusId = getSubmissionIndusId(submission);
+    const isUg = String(indusId || "").trim().toUpperCase().startsWith("UG-");
+    const mailRecipients = ["rajendra.singh1@industowers.com", "qesh.uganda@industowers.com"];
+
+    els.fillPaneFinal.innerHTML = `<section class="panel"><p class="muted">Running AI Readiness Audit for ${escapeHtml(submission.templateSnapshot.name)}...</p></section>`;
+
+    let aiAudit = latestAiAuditCache.get(submission.id);
+    if (!aiAudit || useGemini) {
+      try {
+        if (window.ChecksheetAutomation) {
+          const res = await window.ChecksheetAutomation.apiFetch("/api/ai/readiness", {
+            method: "POST",
+            body: JSON.stringify({ submission, useGemini })
+          });
+          aiAudit = res.audit;
+          latestAiAuditCache.set(submission.id, aiAudit);
+        }
+      } catch (err) {
+        aiAudit = null;
+      }
+    }
+
+    // Refresh local audit each time Final tab opens unless Gemini summary was just requested
+    if (!useGemini && window.ChecksheetAutomation) {
+      try {
+        const res = await window.ChecksheetAutomation.apiFetch("/api/ai/readiness", {
+          method: "POST",
+          body: JSON.stringify({ submission, useGemini: false })
+        });
+        aiAudit = res.audit;
+        latestAiAuditCache.set(submission.id, aiAudit);
+      } catch {
+        // keep cached if offline
+      }
+    }
+
+    const priorReceipt = submission.finalSubmission;
+    const snags = aiAudit?.snags || [];
+    const warnings = aiAudit?.warnings || [];
+
+    els.fillPaneFinal.innerHTML = `
+      <section class="panel">
+        <div class="panel-heading">
+          <div>
+            <h3>Final Checksheet Submission — ${escapeHtml(submission.templateSnapshot.name)}</h3>
+            <p>Indus ID: <strong>${escapeHtml(indusId || "(Not entered)")}</strong> · Site: <strong>${escapeHtml(aiAudit?.siteName || submission.meta?.site_name || "-")}</strong></p>
+          </div>
+          <button class="ghost-button" type="button" id="back-to-entry-btn">
+            <i data-lucide="arrow-left"></i>
+            Back to Checksheet
+          </button>
+        </div>
+
+        <div class="ug-banner ${isUg ? "ug-banner-ok" : "ug-banner-skip"}">
+          <div>
+            <strong>${isUg ? "UG- Indus ID Verified — Final Submission & Auto-Mail Enabled" : "Final Submit Disabled (Indus ID does not start with UG-)"}</strong>
+            <p class="muted" style="margin:4px 0 0;color:inherit;">
+              ${
+                isUg
+                  ? `Submitting this checksheet will generate the PDF report and automatically email it (via basic sender <code>raj.man.anusha@gmail.com</code>) to: ${escapeHtml(mailRecipients.join(" & "))}.`
+                  : `Indus ID is currently <code>${escapeHtml(indusId || "empty")}</code>. Final Checksheet Submission &amp; Auto-Mail are enabled only for Indus IDs starting with <code>UG-</code>. You can still use Export PDF / Export Excel from the top bar.`
+              }
+            </p>
+          </div>
+        </div>
+
+        ${aiAudit ? `
+          <div class="ai-score-grid">
+            <div class="ai-stat-card"><strong>${escapeHtml(aiAudit.readinessScore)}%</strong><span>AI Readiness Score</span></div>
+            <div class="ai-stat-card"><strong>${escapeHtml(aiAudit.riskLevel)}</strong><span>Audit Risk Level</span></div>
+            <div class="ai-stat-card"><strong>${escapeHtml(aiAudit.counts?.ok ?? 0)} / ${escapeHtml(aiAudit.counts?.total ?? 0)}</strong><span>Compliant Checkpoints</span></div>
+            <div class="ai-stat-card"><strong>${escapeHtml(aiAudit.counts?.snags ?? 0)}</strong><span>Open Snags / Defects</span></div>
+            <div class="ai-stat-card"><strong>${escapeHtml(aiAudit.counts?.photos ?? 0)}</strong><span>Geo-Tagged Photos</span></div>
+          </div>
+
+          <div class="ai-summary-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <h4><i data-lucide="sparkles"></i> AI Executive Audit Summary (${escapeHtml(aiAudit.source || "built-in-ai")})</h4>
+              <button class="mini-ai-btn" type="button" id="ai-gemini-summary-btn">
+                <i data-lucide="wand-2"></i> Enhance with Gemini AI
+              </button>
+            </div>
+            <p style="margin:8px 0 0;">${escapeHtml(aiAudit.executiveSummary)}</p>
+          </div>
+
+          ${warnings.length ? `
+            <div style="margin-bottom:14px;">
+              <strong>Pre-Submission AI Findings (${warnings.length}):</strong>
+              <ul class="ai-warnings-list">
+                ${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}
+              </ul>
+            </div>
+          ` : ""}
+
+          <div style="margin-bottom:18px;">
+            <h4 style="margin:0 0 8px;">AI Snag &amp; Corrective Action Plan (${snags.length})</h4>
+            ${
+              snags.length
+                ? `<div style="overflow-x:auto;">
+                    <table class="snag-table">
+                      <thead><tr><th>ID</th><th>Checkpoint</th><th>Status / Severity</th><th>Recommended Corrective Action</th></tr></thead>
+                      <tbody>
+                        ${snags.map((snag) => `
+                          <tr>
+                            <td>${escapeHtml(snag.id)}</td>
+                            <td>
+                              <strong>${escapeHtml(snag.checkpoint)}</strong><br/>
+                              <span class="muted">${escapeHtml(snag.remarks)}</span>
+                              ${snag.remarks === "No remarks entered" ? `
+                                <div style="margin-top:4px;">
+                                  <button class="mini-ai-btn" type="button" data-ai-fill-snag="${escapeAttr(snag.id)}">
+                                    <i data-lucide="sparkles"></i> AI Suggest Remark
+                                  </button>
+                                </div>
+                              ` : ""}
+                            </td>
+                            <td class="${snag.severity === "High" ? "severity-high" : "severity-medium"}">${escapeHtml(snag.status)} · ${escapeHtml(snag.severity)}</td>
+                            <td>${escapeHtml(snag.recommendedAction)}</td>
+                          </tr>
+                        `).join("")}
+                      </tbody>
+                    </table>
+                  </div>`
+                : `<p class="muted">No Not OK / Defect / Fail items detected.</p>`
+            }
+          </div>
+        ` : ""}
+
+        ${isUg ? `
+          <form id="final-submission-form" class="final-submit-box">
+            <div class="field-grid">
+              <div class="field-control">
+                <label>Submitted By (Authenticated User)</label>
+                <input type="text" value="${escapeAttr(`${user.fullName || "-"} (${user.mobile || user.username || "-"})`)}" readonly />
+              </div>
+              <div class="field-control">
+                <label>Final Submission Remarks / Handover Notes</label>
+                <input id="final-remarks-input" type="text" value="${escapeAttr(priorReceipt?.finalRemarks || "")}" placeholder="Optional handover summary or escalation note" />
+              </div>
+            </div>
+
+            <label class="checkbox-line">
+              <input id="final-confirm-checkbox" type="checkbox" required />
+              <span>I confirm that all site details, checkpoint statuses, and geo-tagged photos are accurate and ready for final submission &amp; UG- auto-mail.</span>
+            </label>
+
+            <div class="inline-actions">
+              <button class="primary-button" id="final-submit-btn" type="submit">
+                <i data-lucide="send"></i>
+                Submit Final Checksheet &amp; Auto-Mail PDF
+              </button>
+            </div>
+          </form>
+        ` : ""}
+
+        ${priorReceipt ? `
+          <div class="submission-receipt" id="final-submission-receipt">
+            <strong>Final Submission Recorded — Receipt ${escapeHtml(priorReceipt.receiptId)}</strong>
+            <span>Submitted At: ${escapeHtml(formatDateTime(priorReceipt.submittedAt))} by ${escapeHtml(priorReceipt.submittedByName || "-")}</span>
+            <span>Mail Status: ${escapeHtml(priorReceipt.mailMessage || priorReceipt.mailStatus || "Completed")}</span>
+            <div class="inline-actions">
+              ${priorReceipt.pdfDownloadUrl ? `
+                <button class="secondary-button" type="button" id="download-submitted-pdf-btn">
+                  <i data-lucide="file-down"></i>
+                  Download Submitted PDF (${escapeHtml(priorReceipt.pdfFileName || "Report.pdf")})
+                </button>
+              ` : ""}
+              ${priorReceipt.mailStatus === "queued_outbox" && user.role === "admin" ? `
+                <button class="primary-button" type="button" id="open-admin-mail-setup-btn">
+                  <i data-lucide="mail"></i>
+                  Configure Gmail App Password / Send Queued Email
+                </button>
+              ` : ""}
+            </div>
+          </div>
+        ` : ""}
+      </section>
+    `;
+
+    els.fillPaneFinal.querySelector("#back-to-entry-btn")?.addEventListener("click", () => {
+      activeFillSubtab = "entry";
+      renderFill();
+    });
+
+    els.fillPaneFinal.querySelector("#ai-gemini-summary-btn")?.addEventListener("click", () => {
+      renderFinalSubmissionTab(submission, true);
+    });
+
+    els.fillPaneFinal.querySelectorAll("[data-ai-fill-snag]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const snagId = btn.dataset.aiFillSnag;
+        const snag = snags.find((s) => String(s.id) === String(snagId));
+        const item = submission.templateSnapshot.sections
+          .flatMap((sec) => sec.items)
+          .find((it) => String(getCheckpointSerial(submission.templateSnapshot, it)) === String(snagId));
+        if (!item || !snag) return;
+        const resp = getItemResponse(submission, item.id);
+        resp.remarks = `Observation: ${item.item} marked ${snag.status}. Action required: ${snag.recommendedAction}`;
+        persistActiveSubmission(false);
+        toast(`AI remark applied to checkpoint ${snagId}.`);
+        renderFinalSubmissionTab(submission, false);
+      });
+    });
+
+    els.fillPaneFinal.querySelector("#download-submitted-pdf-btn")?.addEventListener("click", async () => {
+      try {
+        await window.ChecksheetAutomation.downloadProtectedPdf(priorReceipt.pdfDownloadUrl, priorReceipt.pdfFileName);
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+
+    els.fillPaneFinal.querySelector("#open-admin-mail-setup-btn")?.addEventListener("click", () => {
+      activeTab = "admin";
+      render();
+    });
+
+    els.fillPaneFinal.querySelector("#final-submission-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!validateSubmissionForExport(submission)) return;
+      const submitBtn = els.fillPaneFinal.querySelector("#final-submit-btn");
+      const finalRemarks = els.fillPaneFinal.querySelector("#final-remarks-input")?.value || "";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Generating PDF & Submitting...";
+      try {
+        persistActiveSubmission(false);
+        const photoMap = await collectSubmissionPhotoMap(submission);
+        const result = await window.ChecksheetAutomation.apiFetch("/api/submissions/final-submit", {
+          method: "POST",
+          body: JSON.stringify({ submission, photoMap, finalRemarks })
+        });
+        submission.finalSubmission = {
+          ...result.finalSubmission,
+          mailStatus: result.mailResult?.status,
+          mailMessage: result.mailResult?.message,
+          pdfFileName: result.pdfFileName,
+          pdfDownloadUrl: result.pdfDownloadUrl
+        };
+        saveState();
+        updateFinalSubtabBadge(submission);
+        if (result.pdfBase64) {
+          window.ChecksheetAutomation.downloadBase64Pdf(result.pdfBase64, result.pdfFileName);
+        }
+        toast(result.mailResult?.message || "Final checksheet submitted!");
+        renderFinalSubmissionTab(submission, false);
+      } catch (err) {
+        alert(err.message || "Final submission failed.");
+        submitBtn.disabled = false;
+        submitBtn.textContent = isUg ? "Submit Final Checksheet & Auto-Mail PDF" : "Submit Final Checksheet & Generate PDF";
+      }
+    });
+
+    refreshIcons();
+  }
+
+  async function renderServerSubmissionArchive() {
+    if (!els.serverSubmissionsList || !window.ChecksheetAutomation) return;
+    try {
+      const query = (els.reportSearch?.value || "").trim().toLowerCase();
+      const data = await window.ChecksheetAutomation.apiFetch("/api/checksheets");
+      const list = (data.checksheets || []).filter((item) => {
+        if (!query) return true;
+        return [
+          item.indusId,
+          item.siteName,
+          item.templateName,
+          item.ownerFullName,
+          item.ownerUsername,
+          item.status
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query);
+      });
+      if (!list.length) {
+        els.serverSubmissionsList.innerHTML = `<div class="empty-state">No filled checksheets found on central server storage.</div>`;
+        return;
+      }
+      els.serverSubmissionsList.innerHTML = list.map((item) => `
+        <article class="report-item">
+          <div>
+            <h3>${escapeHtml(item.indusId || "No Indus ID")} — ${escapeHtml(item.siteName || "Unnamed Site")} (${escapeHtml(item.templateName)})</h3>
+            <p class="muted">Filled by <strong>${escapeHtml(item.ownerFullName || item.ownerUsername || "User")}</strong> (${escapeHtml(item.ownerMobile || "-")}) · Updated ${escapeHtml(formatDateTime(item.updatedAt))}</p>
+            <div class="tag-row">
+              <span class="tag">${item.status === "submitted" ? "Submitted" : "Draft"}</span>
+              ${item.readinessScore != null ? `<span class="tag">Readiness ${escapeHtml(item.readinessScore)}%</span>` : ""}
+              <span class="tag">${escapeHtml(item.snagCount || 0)} Snags</span>
+              <span class="tag">${escapeHtml(item.photoCount || 0)} Photos</span>
+              ${item.mailStatus ? `<span class="tag">${escapeHtml(item.mailStatus)}</span>` : ""}
+            </div>
+          </div>
+          <div class="row-actions">
+            <button class="secondary-button" type="button" data-server-open="${escapeAttr(item.id)}">
+              <i data-lucide="folder-open"></i> Open
+            </button>
+            <button class="ghost-button" type="button" data-server-pdf-id="${escapeAttr(item.id)}" data-server-pdf-name="${escapeAttr(item.pdfFileName || `${item.indusId || "Checksheet"}_${item.siteName || "Site"}.pdf`)}">
+              <i data-lucide="file-down"></i> PDF
+            </button>
+          </div>
+        </article>
+      `).join("");
+
+      els.serverSubmissionsList.querySelectorAll("[data-server-open]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.serverOpen;
+          try {
+            const res = await window.ChecksheetAutomation.apiFetch(`/api/checksheets/${encodeURIComponent(id)}`);
+            const loaded = res.submission;
+            const photoMap = res.photoMap || {};
+            for (const [key, src] of Object.entries(photoMap)) {
+              photoSrcCache.set(key, src);
+              syncedPhotoKeys.add(key);
+              await putPhotoSrc(key, src).catch(() => {});
+            }
+            const idx = state.submissions.findIndex((s) => s.id === loaded.id);
+            if (idx >= 0) state.submissions[idx] = loaded;
+            else state.submissions.unshift(loaded);
+            state.activeSubmissionId = loaded.id;
+            saveState();
+            activeTab = "fill";
+            activeFillSubtab = "entry";
+            render();
+            toast("Checksheet loaded from central server storage.");
+          } catch (err) {
+            alert(err.message);
+          }
+        });
+      });
+
+      els.serverSubmissionsList.querySelectorAll("[data-server-pdf-id]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.dataset.serverPdfId;
+          const fileName = btn.dataset.serverPdfName || "Checksheet.pdf";
+          try {
+            const token = localStorage.getItem("civil-checksheet-auth-token-v1") || "";
+            const response = await fetch(`/api/checksheets/${encodeURIComponent(id)}/pdf`, {
+              method: "POST",
+              headers: token ? { Authorization: `Bearer ${token}` } : {}
+            });
+            if (!response.ok) throw new Error("Failed to generate PDF from server.");
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+          } catch (err) {
+            alert(err.message);
+          }
+        });
+      });
+      refreshIcons();
+    } catch {
+      els.serverSubmissionsList.innerHTML = `<div class="empty-state">Could not load central server storage.</div>`;
+    }
   }
 
   function escapeAttr(value) {

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: civil-checksheet-studio-automation
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: PORT
+        value: 4180
+      - key: SMS_PROVIDER
+        value: demo
+      - key: ADMIN_DEFAULT_PIN
+        value: "2026"
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        value: raj.man.anusha@gmail.com
+      - key: SMTP_FROM
+        value: raj.man.anusha@gmail.com

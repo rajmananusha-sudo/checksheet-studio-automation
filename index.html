@@ -2,31 +2,117 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Civil Checksheet Studio</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Civil Checksheet Studio — Automation &amp; AI</title>
     <meta name="theme-color" content="#0f766e" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Checksheet Studio" />
+    <link rel="apple-touch-icon" href="icon-180.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
     <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="stylesheet" href="styles.css?v=20261214-hoto-sequential-sno-15" />
+    <link rel="stylesheet" href="styles.css?v=20261214-automation-1" />
     <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script defer src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-    <script defer src="templates.js?v=20261214-hoto-sequential-sno-15"></script>
-    <script defer src="templates-extra.js?v=20261214-hoto-sequential-sno-15"></script>
-    <script defer src="templates-hoto.js?v=20261214-hoto-sequential-sno-15"></script>
-    <script defer src="app.js?v=20261214-hoto-sequential-sno-15"></script>
+    <script defer src="templates.js?v=20261214-automation-1"></script>
+    <script defer src="templates-extra.js?v=20261214-automation-1"></script>
+    <script defer src="templates-hoto.js?v=20261214-automation-1"></script>
+    <script defer src="automation.js?v=20261214-automation-1"></script>
+    <script defer src="app.js?v=20261214-automation-1"></script>
   </head>
   <body>
-    <div id="app" class="app-shell">
+    <!-- Auth Gate (OTP & Admin PIN Login) -->
+    <section id="auth-gate" class="auth-gate" aria-label="Application login">
+      <div class="auth-card">
+        <div class="auth-brand">
+          <div class="brand-mark">CS</div>
+          <div>
+            <h1>Civil Checksheet Studio</h1>
+            <p>Authorized Indus / Partner Access Only (Admin-Provisioned Mobile OTP)</p>
+          </div>
+        </div>
+
+        <div class="auth-mode-tabs" role="tablist">
+          <button class="auth-mode-btn active" type="button" data-auth-mode="otp">User Mobile OTP</button>
+          <button class="auth-mode-btn" type="button" data-auth-mode="admin">Admin PIN Login</button>
+        </div>
+
+        <form id="otp-login-form" class="auth-form">
+          <label class="field-control">
+            Username or Registered Mobile Number
+            <input
+              id="auth-identifier"
+              type="text"
+              autocomplete="username"
+              placeholder="e.g. john.site or +256700000000"
+              required
+            />
+          </label>
+          <div class="auth-actions">
+            <button class="primary-button" id="send-otp-btn" type="button">
+              <i data-lucide="smartphone"></i>
+              Send OTP to Mobile
+            </button>
+          </div>
+
+          <div id="otp-step-box" class="otp-step-box hidden">
+            <p class="auth-hint" id="otp-delivery-info"></p>
+            <div id="otp-demo-banner" class="otp-demo-banner hidden"></div>
+            <label class="field-control">
+              Enter 6-Digit OTP
+              <input
+                id="auth-otp-input"
+                type="text"
+                inputmode="numeric"
+                maxlength="6"
+                placeholder="6-digit OTP"
+              />
+            </label>
+            <button class="primary-button" id="verify-otp-btn" type="submit">
+              <i data-lucide="shield-check"></i>
+              Verify OTP &amp; Sign In
+            </button>
+          </div>
+        </form>
+
+        <form id="admin-pin-form" class="auth-form hidden">
+          <label class="field-control">
+            Admin Username or Mobile
+            <input id="admin-identifier" type="text" value="admin" autocomplete="username" required />
+          </label>
+          <label class="field-control">
+            Admin PIN
+            <input id="admin-pin-input" type="password" inputmode="numeric" placeholder="Enter Admin PIN" required />
+          </label>
+          <button class="primary-button" id="admin-pin-submit" type="submit">
+            <i data-lucide="lock-open"></i>
+            Sign In as Admin
+          </button>
+          <p class="muted auth-footnote">
+            Default bootstrap PIN is <code>2026</code> (change it in Admin Panel after sign-in). Only users added by Admin can log in via Mobile OTP.
+          </p>
+        </form>
+
+        <p id="auth-error" class="auth-error hidden" role="alert"></p>
+      </div>
+    </section>
+
+    <div id="app" class="app-shell hidden">
       <header class="topbar">
         <div class="brand-lockup">
           <div class="brand-mark">CS</div>
           <div>
             <h1>Civil Checksheet Studio</h1>
-            <p>Field audit capture, evidence photos, editable drafts, PDF reports.</p>
+            <p>Field audit capture, AI readiness checks, UG- auto-mail PDF reports.</p>
           </div>
         </div>
         <div class="topbar-actions">
+          <button class="ghost-button hidden" id="install-app-btn" type="button" title="Install on Android, iOS or Desktop">
+            <i data-lucide="smartphone"></i>
+            Install App
+          </button>
+          <span class="user-pill" id="current-user-badge"></span>
           <button class="ghost-button" id="save-draft-btn" type="button">
             <i data-lucide="save"></i>
             Save draft
@@ -38,6 +124,10 @@
           <button class="secondary-button" id="export-excel-btn" type="button">
             <i data-lucide="file-spreadsheet"></i>
             Export Excel
+          </button>
+          <button class="ghost-button" id="logout-btn" type="button" title="Sign out">
+            <i data-lucide="log-out"></i>
+            Logout
           </button>
         </div>
       </header>
@@ -57,6 +147,10 @@
               <i data-lucide="folder-open"></i>
               Saved reports
             </button>
+            <button class="nav-button hidden" type="button" data-tab="admin" id="nav-admin-btn">
+              <i data-lucide="shield"></i>
+              Admin &amp; Users
+            </button>
           </nav>
 
           <section class="sidebar-panel">
@@ -68,10 +162,21 @@
 
         <section class="workspace" aria-live="polite">
           <section class="view active" id="view-fill">
-            <div class="workspace-heading">
+            <div class="workspace-heading top-panel-tabs">
               <div>
-                <span class="eyebrow">Field entry</span>
-                <h2>Fill and update the audit</h2>
+                <span class="eyebrow">Field entry &amp; submission</span>
+                <h2>Fill, validate &amp; submit audit</h2>
+              </div>
+              <div class="fill-subtabs" role="tablist" aria-label="Checksheet steps">
+                <button class="fill-subtab active" type="button" data-fill-subtab="entry">
+                  <i data-lucide="list-checks"></i>
+                  1. Checksheet &amp; Photos
+                </button>
+                <button class="fill-subtab" type="button" data-fill-subtab="final">
+                  <i data-lucide="send"></i>
+                  2. Final Checksheet Submission
+                  <span class="subtab-badge" id="final-subtab-badge">Draft</span>
+                </button>
               </div>
             </div>
 
@@ -99,25 +204,40 @@
               <p class="empty-state hidden checklist-empty-state" id="checklist-empty-state" role="status"></p>
             </div>
 
-            <section class="panel">
-              <div class="panel-heading">
-                <div>
-                  <h3>Site and audit details</h3>
-                  <p>These values appear in the PDF report header.</p>
+            <div id="fill-pane-entry" class="fill-pane">
+              <section class="panel">
+                <div class="panel-heading">
+                  <div>
+                    <h3>Site and audit details</h3>
+                    <p>These values appear in the PDF report header. Indus IDs starting with <code>UG-</code> auto-mail PDFs on Final Submission.</p>
+                  </div>
                 </div>
+                <div class="field-grid" id="audit-meta"></div>
+              </section>
+
+              <section class="summary-strip" id="audit-summary"></section>
+
+              <div id="checklist-sections"></div>
+
+              <div class="final-step-cta hidden" id="final-step-cta-box">
+                <div>
+                  <strong>Ready to submit this UG- checksheet?</strong>
+                  <p class="muted">Run the AI readiness check, generate the official PDF, and auto-mail it to QESH &amp; Rajendra Singh.</p>
+                </div>
+                <button class="primary-button" id="go-final-submit-btn" type="button">
+                  <i data-lucide="arrow-right-circle"></i>
+                  Go to Final Checksheet Submission
+                </button>
               </div>
-              <div class="field-grid" id="audit-meta"></div>
-            </section>
+            </div>
 
-            <section class="summary-strip" id="audit-summary"></section>
-
-            <div id="checklist-sections"></div>
+            <div id="fill-pane-final" class="fill-pane hidden"></div>
           </section>
 
           <section class="view" id="view-templates">
             <div class="workspace-heading">
               <div>
-                <span class="eyebrow">Admin</span>
+                <span class="eyebrow">Templates</span>
                 <h2>Checksheet templates</h2>
               </div>
               <div class="inline-actions">
@@ -181,6 +301,25 @@
               </label>
             </div>
             <div id="reports-list" class="reports-list"></div>
+            <section class="panel" id="server-history-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3>Central Server Checksheet Storage (All Users)</h3>
+                  <p>Every draft and submitted checksheet synced to this computer's central disk storage. Admin can view, open, and export PDFs for any user.</p>
+                </div>
+              </div>
+              <div id="server-submissions-list" class="reports-list"></div>
+            </section>
+          </section>
+
+          <section class="view" id="view-admin">
+            <div class="workspace-heading">
+              <div>
+                <span class="eyebrow">Administration</span>
+                <h2>Users, Mobile OTP &amp; Automation Settings</h2>
+              </div>
+            </div>
+            <div id="admin-panel-content"></div>
           </section>
         </section>
       </main>
