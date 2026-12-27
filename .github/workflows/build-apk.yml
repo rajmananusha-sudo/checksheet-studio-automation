@@ -40,11 +40,11 @@ jobs:
         run: gradle assembleDebug --no-daemon
 
       - name: Copy APK to friendly filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk Civil-Checksheet-Studio.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Indus-Africa-Checksheets.apk
 
-      - name: Upload Civil-Checksheet-Studio.apk
+      - name: Upload Indus-Africa-Checksheets.apk
         uses: actions/upload-artifact@v4
         with:
-          name: Civil-Checksheet-Studio-APK
-          path: android-app/Civil-Checksheet-Studio.apk
+          name: Indus-Africa-Checksheets-APK
+          path: android-app/Indus-Africa-Checksheets.apk
           retention-days: 90
