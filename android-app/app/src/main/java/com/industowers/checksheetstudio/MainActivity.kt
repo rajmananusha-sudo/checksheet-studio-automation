@@ -42,7 +42,7 @@ import java.io.FileOutputStream
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        const val DEFAULT_SERVER_URL = "https://tags-solving-arlington-preservation.trycloudflare.com"
+        const val DEFAULT_SERVER_URL = "https://rajmananusha-sudo.github.io/Newbuild-checksheet-studio/"
     }
 
     private lateinit var webView: WebView
@@ -120,9 +120,11 @@ class MainActivity : AppCompatActivity() {
         })
 
         val savedUrl = prefs.getString("server_url", "")?.trim().orEmpty()
-        activeServerUrl = savedUrl.ifEmpty { DEFAULT_SERVER_URL }
-        if (savedUrl.isEmpty()) {
-            prefs.edit().putString("server_url", activeServerUrl).apply()
+        activeServerUrl = if (savedUrl.isEmpty() || savedUrl.contains("trycloudflare.com", ignoreCase = true)) {
+            prefs.edit().putString("server_url", DEFAULT_SERVER_URL).apply()
+            DEFAULT_SERVER_URL
+        } else {
+            savedUrl
         }
         loadServerUrl(activeServerUrl)
     }
