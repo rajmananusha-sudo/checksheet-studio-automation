@@ -12,6 +12,13 @@ function doPost(e) {
     ).setMimeType(ContentService.MimeType.JSON);
   }
 
+  var checkName = String((payload.checklistName || "") + " " + (payload.pdfFileName || "")).toLowerCase();
+  if (!payload.isFinalApproved && (/(work\s*permit|\bptw\b|\bboq\b)/i).test(checkName)) {
+    return ContentService.createTextOutput(
+      JSON.stringify({ ok: false, skipped: true, reason: "Initial PTW/BOQ emailer disabled; only Final Approved PTW & BOQ are emailed." })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+
   var recipients = (payload.recipients && payload.recipients.length)
     ? payload.recipients.join(",")
     : "rajendra.singh1@industowers.com,qesh.uganda@industowers.com";
